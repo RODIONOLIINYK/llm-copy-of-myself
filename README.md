@@ -4,7 +4,9 @@
 
 Fine-tuning **Qwen3-4B** with 4-bit QLoRA and evaluating the trade-off between style and reasoning.
 
-![Python 3.11](https://img.shields.io/badge/Python%203.11-3776AB?logo=python&logoColor=white) ![PyTorch](https://img.shields.io/badge/PyTorch-D84427?logo=pytorch&logoColor=white) ![4-bit QLoRA](https://img.shields.io/badge/4--bit%20QLoRA-7047B5) ![aiogram](https://img.shields.io/badge/aiogram-168AC2?logo=telegram&logoColor=white)
+[![Fine-tuning · Qwen3-4B](https://img.shields.io/badge/Fine--tuning-Qwen3--4B-345BB5)](config.example.yaml#L24-L36) [![4-bit QLoRA · Rank 16](https://img.shields.io/badge/4--bit%20QLoRA-Rank%2016-7547AD)](#model-design) [![Hybrid retrieval · E5 + BM25](https://img.shields.io/badge/Hybrid%20retrieval-E5%20%2B%20BM25-087A72)](src/personal_ai/retrieval.py#L353)
+
+![Python 3.11](https://img.shields.io/badge/Python%203.11-3776AB?logo=python&logoColor=white) ![PyTorch](https://img.shields.io/badge/PyTorch-D84427?logo=pytorch&logoColor=white) ![aiogram](https://img.shields.io/badge/aiogram-168AC2?logo=telegram&logoColor=white)
 
 [Example](#example) · [Evaluation](#evaluation) · [Training](#training) · [Tests](#tests) · [Privacy](#privacy)
 
