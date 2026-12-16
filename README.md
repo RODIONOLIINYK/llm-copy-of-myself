@@ -1,55 +1,18 @@
-<div align="center">
-
 # Personal Telegram AI
 
-### A privacy-first, end-to-end LLM personalization pipeline
+Can a language model pick up a writer’s style while preserving its ability to follow instructions? This project fine-tunes Qwen3-4B with 4-bit QLoRA and checks each adapter against the base model before the bot loads it. A separate retrieval layer looks up personal facts in local documents and chat history.
 
-Fine-tune **Qwen3-4B** with **4-bit QLoRA** on private Telegram conversations, verify that the adapter preserves context and reasoning, and serve it locally through a production-minded Telegram bot.
+## Follow one conversation through the system
 
-[![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-CUDA-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
-[![Transformers](https://img.shields.io/badge/Hugging%20Face-Transformers-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co/docs/transformers/)
-[![PEFT](https://img.shields.io/badge/PEFT-QLoRA-7C3AED)](https://huggingface.co/docs/peft/)
-[![Telegram](https://img.shields.io/badge/Telegram-aiogram-26A5E4?logo=telegram&logoColor=white)](https://docs.aiogram.dev/)
-[![Tests](https://img.shields.io/badge/tests-pytest-0A9EDC?logo=pytest&logoColor=white)](https://docs.pytest.org/)
-[![Code style](https://img.shields.io/badge/code%20style-Ruff-D7FF64?logo=ruff&logoColor=black)](https://docs.astral.sh/ruff/)
-[![License](https://img.shields.io/badge/license-not%20specified-lightgrey)](#license)
+| Stage | Design decision | Evidence |
+|---|---|---|
+| Prepare | Keep whole sessions together when splitting by time to prevent conversation fragments from crossing splits. | [Dataset tests](tests/test_data_pipeline.py) |
+| Train | Mask the prompt and earlier turns so only the final reply contributes to the loss. | [Collator tests](tests/test_reply_only_collator.py) |
+| Retrieve | Combine multilingual embeddings with SQLite BM25 to match paraphrases and exact names. | [Retrieval implementation](src/personal_ai/retrieval.py) |
+| Evaluate | Compare the adapter and base model on identical tasks and collect blind style ratings. | [Evaluation code](src/personal_ai/evaluation.py) |
+| Serve | Queue generation and maintain bounded context for each chat. | [Bot runtime](bot.py) |
 
-**Local-first · Reproducible · Leakage-aware · VRAM-constrained · Evaluation-gated**
-
-</div>
-
----
-
-## Why this project stands out
-
-This repository is not just a fine-tuning script. It implements the full lifecycle of a local personalization system:
-
-- cleans and sessionizes raw Telegram exports;
-- builds a private multilingual hybrid vector/keyword RAG index;
-- builds leakage-resistant chronological train, validation, and test splits;
-- trains a 4B-parameter model using memory-efficient QLoRA;
-- masks prompt tokens so loss is computed only on the target reply;
-- runs a worst-case VRAM smoke test before full training;
-- records dataset hashes, environment metadata, selected LoRA modules, and peak VRAM;
-- compares the adapter against the base model on context retention, reasoning, and instructions;
-- performs blind style evaluation before accepting the adapter;
-- deploys the accepted adapter through a local Telegram bot with async inference control.
-
-## What this demonstrates
-
-For an internship or junior ML/software role, the project demonstrates practical experience with:
-
-| Area | Evidence in this repository |
-|---|---|
-| LLM fine-tuning | QLoRA, PEFT, NF4 quantization, BF16 compute, gradient checkpointing |
-| Data engineering | Telegram export cleaning, sessionization, deterministic dataset generation |
-| ML evaluation | Base-vs-adapter comparisons, style review, context and reasoning checks |
-| Reproducibility | Dataset hashes, environment capture, checkpoint validation, fixed seeds |
-| GPU optimization | 4-bit loading, bounded sequence length, gradient accumulation, VRAM smoke gate |
-| Software engineering | Typed configuration, CLI commands, tests, linting, modular package structure |
-| Applied deployment | aiogram bot, SQLite state, bounded context, queued local inference |
-| Privacy engineering | Local execution, ignored private artifacts, sanitized public configuration |
+**Data boundary.** Model inference runs locally. Telegram transports messages, and calendar queries use Google APIs. The runtime logs tool responses, so treat console output as private. The public source excludes personal exports and trained adapters.
 
 ## Architecture
 
@@ -72,20 +35,6 @@ flowchart TD
 ```
 
 ## Technology stack
-
-<div align="center">
-
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/python/python-original.svg" height="48" alt="Python" />
-&nbsp;&nbsp;
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/pytorch/pytorch-original.svg" height="48" alt="PyTorch" />
-&nbsp;&nbsp;
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/sqlite/sqlite-original.svg" height="48" alt="SQLite" />
-&nbsp;&nbsp;
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/git/git-original.svg" height="48" alt="Git" />
-&nbsp;&nbsp;
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/github/github-original.svg" height="48" alt="GitHub" />
-
-</div>
 
 | Layer | Technologies |
 |---|---|
@@ -151,7 +100,10 @@ An adapter is accepted only after it:
 2. matches the prepared dataset hash;
 3. has verified VRAM metadata;
 4. does not regress below the base model on automated checks;
-5. reaches the configured blind style preference threshold.
+5. scores at least 80% each on tool calling and retrieval grounding;
+6. wins at least 60% of fully rated blind style comparisons.
+
+These are [acceptance criteria](src/personal_ai/evaluation.py). A run’s actual scores depend on the private dataset, checkpoint and ratings.
 
 ## Quick start
 
@@ -236,7 +188,7 @@ Supported commands:
 ## Testing and code quality
 
 ```powershell
-pip install -e .[dev]
+python -m pip install -e ".[dev]"
 pytest
 ruff check .
 ```
