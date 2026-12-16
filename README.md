@@ -1,55 +1,57 @@
+<div align="center">
+
 # Personal Telegram AI
 
-Can a language model pick up a writer’s style while preserving its ability to follow instructions? This project fine-tunes Qwen3-4B with 4-bit QLoRA and checks each adapter against the base model before the bot loads it. A separate retrieval layer looks up personal facts in local documents and chat history.
+Personalize **Qwen3-4B** with 4-bit QLoRA, local retrieval and blind style comparisons.
 
-## Follow one conversation through the system
+![Python 3.11](https://img.shields.io/badge/Python%203.11-3776AB?logo=python&logoColor=white) ![PyTorch](https://img.shields.io/badge/PyTorch-D84427?logo=pytorch&logoColor=white) ![4-bit QLoRA](https://img.shields.io/badge/4--bit%20QLoRA-7047B5) ![aiogram](https://img.shields.io/badge/aiogram-168AC2?logo=telegram&logoColor=white)
 
-| Stage | Design decision | Evidence |
-|---|---|---|
-| Prepare | Keep whole sessions together when splitting by time to prevent conversation fragments from crossing splits. | [Dataset tests](tests/test_data_pipeline.py) |
-| Train | Mask the prompt and earlier turns so only the final reply contributes to the loss. | [Collator tests](tests/test_reply_only_collator.py) |
-| Retrieve | Combine multilingual embeddings with SQLite BM25 to match paraphrases and exact names. | [Retrieval implementation](src/personal_ai/retrieval.py) |
-| Evaluate | Compare the adapter and base model on identical tasks and collect blind style ratings. | [Evaluation code](src/personal_ai/evaluation.py) |
-| Serve | Queue generation and maintain bounded context for each chat. | [Bot runtime](bot.py) |
+[Example](#example) · [Evaluation](#evaluation) · [Training](#training) · [Tests](#tests) · [Privacy](#privacy)
 
-**Data boundary.** Model inference runs locally. Telegram transports messages, and calendar queries use Google APIs. The runtime logs tool responses, so treat console output as private. The public source excludes personal exports and trained adapters.
+</div>
 
-## Architecture
+---
+
+The adapter learns **how to write** from past replies. A local search index supplies **what to say** about people and events. The bot can look up new information without another training run.
+
+## Example
+
+A single Telegram message can require more than one tool. For example, send `Где живёшь и сколько будет 2+2?` (“Where do you live, and what is 2 + 2?”). The [bot](bot.py) searches personal notes and evaluates the arithmetic before generating the reply.
 
 ```mermaid
-flowchart TD
-    A[Telegram JSON export] --> B[Cleaning and sessionization]
-    B --> C[Relationship-aware conversations]
-    C --> D[Dataset builder]
-    D --> E[Chronological train / validation / test split]
-    D --> F[Supplemental context and reasoning examples]
-    E --> G[Manifest, hashes, and statistics]
-    F --> G
-    G --> H[Worst-case VRAM smoke test]
-    H --> I[Qwen3-4B QLoRA training]
-    I --> J[Automated capability evaluation]
-    J --> K[Blind style comparison]
-    K --> L{Acceptance gate}
-    L -->|pass| M[Local Telegram bot]
-    L -->|fail| N[Reject adapter]
+flowchart LR
+    A[Message] --> B{Router}
+    B --> C[Local search]
+    B --> D[Calendar]
+    B --> E[Calculator]
+    C --> F[Qwen3 + adapter]
+    D --> F
+    E --> F
+    F --> G[Reply]
 ```
 
-## Technology stack
+[Local search](src/personal_ai/retrieval.py) combines multilingual embeddings with SQLite BM25. This lets a paraphrase match by meaning while an exact name, date or code can still match by keyword.
 
-| Layer | Technologies |
-|---|---|
-| Language | Python 3.11 |
-| Model | Qwen/Qwen3-4B-Instruct-2507 |
-| Training | PyTorch, Transformers, TRL, PEFT, Accelerate |
-| Quantization | bitsandbytes, 4-bit NF4, double quantization, BF16 |
-| Data | Hugging Face Datasets, JSONL, YAML, Jinja2 |
-| Validation | Pydantic |
-| CLI | Typer |
-| Bot | aiogram |
-| Storage | SQLite FTS5 plus dense embedding vectors |
-| Quality | pytest, Ruff |
+## Evaluation
 
-## Core engineering decisions
+Each candidate runs against the base model on the same prompts. The [evaluation code](src/personal_ai/evaluation.py) records why an adapter passed or failed. These are acceptance thresholds for a run.
+
+| Check | Requirement |
+|:---|:---|
+| Context, reasoning and instructions | Match or beat the base model in each category |
+| Tool use and retrieval grounding | At least 80% in each category |
+| Blind style comparison | Complete every rating and win at least 60% |
+| Training integrity | Complete run, matching dataset hash and verified peak VRAM below 12 GiB |
+
+The bot refuses an unaccepted adapter by default. Private exports, human ratings and model checkpoints stay outside the repository.
+
+## Training
+
+The [dataset builder](src/personal_ai/data.py) splits whole sessions by date. The [training collator](src/personal_ai/training.py) masks the prompt and earlier turns so only the final reply contributes to the loss.
+
+
+<details>
+<summary><strong>QLoRA configuration and target modules</strong></summary>
 
 ### Memory-efficient fine-tuning
 
@@ -72,46 +74,28 @@ gradient_accumulation_steps: 16
 sequence_length: 1024
 ```
 
-### Leakage-resistant splitting
+</details>
 
-Complete conversation sessions are split chronologically rather than shuffling individual messages. This prevents fragments from the same conversation from appearing in both training and evaluation data.
+### Windows and NVIDIA CUDA
 
-### Target-only loss
+Use Python 3.11, Git and a compatible NVIDIA GPU. Read the [Windows training guide](WINDOWS_TRAINING.md) and obtain permission to use the messages before preparing an export.
 
-Prompt tokens are assigned label `-100`, so the model is optimized only on the final owner reply instead of learning to reproduce the entire conversation prompt.
+```powershell
+git clone https://github.com/RODIONOLIINYK/llm-copy-of-myself.git
+cd llm-copy-of-myself
+```
 
-### Capability-preservation data
 
-Personal style examples are supplemented with deterministic context-retention, reasoning, and instruction-following examples to reduce catastrophic behavioral regression.
-
-### Hybrid semantic RAG
-
-Knowledge files and every chat in the raw Telegram export are split into overlapping
-chunks and embedded locally with `intfloat/multilingual-e5-small`. The embedding model
-is loaded once after the main LLM and remains resident while the bot is running.
-Retrieval combines cosine vector similarity with SQLite BM25 keyword ranking, so it
-can find semantic matches as well as exact names, dates, and codes.
-
-### Acceptance gate
-
-An adapter is accepted only after it:
-
-1. comes from a complete training run;
-2. matches the prepared dataset hash;
-3. has verified VRAM metadata;
-4. does not regress below the base model on automated checks;
-5. scores at least 80% each on tool calling and retrieval grounding;
-6. wins at least 60% of fully rated blind style comparisons.
-
-These are [acceptance criteria](src/personal_ai/evaluation.py). A run’s actual scores depend on the private dataset, checkpoint and ratings.
-
-## Quick start
+<details>
+<summary><strong>Prepare a local export, install dependencies and run the training pipeline</strong></summary>
 
 ### 1. Prepare private data
 
+Replace `DataExport` with your export directory.
+
 ```powershell
 New-Item -ItemType Directory -Force private_data
-Copy-Item .\DataExport_2026-07-17\result.json .\private_data\result.json
+Copy-Item .\DataExport\result.json .\private_data\result.json
 Copy-Item .\.env.example .\.env
 Copy-Item .\config.example.yaml .\config.yaml
 Copy-Item .\private_data\relationships.example.json .\private_data\relationships.json
@@ -124,6 +108,8 @@ messages used in training. Put identity/story notes not present in Telegram unde
 `private_data/knowledge/`. Media files are not required.
 
 ### 2. Install and verify CUDA
+
+Configure calendar credentials before running the authorization command.
 
 ```powershell
 py -3.11 -m venv .venv
@@ -148,7 +134,25 @@ personal-ai evaluate
 Review the cleaning statistics and `data/processed/manifest.json` before training.
 Use `personal-ai train --fresh` for a new run or `--resume last` to resume.
 
-## Telegram bot behavior
+</details>
+
+## Tests
+
+With the training environment active, run the checks from the repository root.
+
+```powershell
+python -m pip install -e ".[dev]"
+pytest
+ruff check .
+```
+
+The test suite covers dataset determinism, session isolation, prompt truncation, target-only loss masking, checkpoint selection, generation settings, adapter-dataset matching, evaluation behavior, and bot media handling.
+
+
+<details>
+<summary><strong>Runtime behavior, commands and model dependencies</strong></summary>
+
+### Telegram bot behavior
 
 The bot:
 
@@ -185,17 +189,26 @@ Supported commands:
 /about
 ```
 
-## Testing and code quality
+### Technology stack
 
-```powershell
-python -m pip install -e ".[dev]"
-pytest
-ruff check .
-```
+| Layer | Technologies |
+|---|---|
+| Language | Python 3.11 |
+| Model | Qwen/Qwen3-4B-Instruct-2507 |
+| Training | PyTorch, Transformers, TRL, PEFT, Accelerate |
+| Quantization | bitsandbytes, 4-bit NF4, double quantization, BF16 |
+| Data | Hugging Face Datasets, JSONL, YAML, Jinja2 |
+| Validation | Pydantic |
+| CLI | Typer |
+| Bot | aiogram |
+| Storage | SQLite FTS5 plus dense embedding vectors |
+| Quality | pytest, Ruff |
 
-The test suite covers dataset determinism, session isolation, prompt truncation, target-only loss masking, checkpoint selection, generation settings, adapter-dataset matching, evaluation behavior, and bot media handling.
+</details>
 
-## Privacy and responsible use
+## Privacy
+
+Inference runs locally. Telegram carries messages, and calendar lookups use Google APIs. The runtime logs tool responses, so treat the console and its logs as private.
 
 Telegram exports can contain credentials, phone numbers, locations, private conversations, and information about third parties.
 
