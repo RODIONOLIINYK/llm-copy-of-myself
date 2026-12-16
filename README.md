@@ -2,7 +2,7 @@
 
 # Personal Telegram AI
 
-Personalize **Qwen3-4B** with 4-bit QLoRA, local retrieval and blind style comparisons.
+Fine-tuning **Qwen3-4B** with 4-bit QLoRA and evaluating the trade-off between style and reasoning.
 
 ![Python 3.11](https://img.shields.io/badge/Python%203.11-3776AB?logo=python&logoColor=white) ![PyTorch](https://img.shields.io/badge/PyTorch-D84427?logo=pytorch&logoColor=white) ![4-bit QLoRA](https://img.shields.io/badge/4--bit%20QLoRA-7047B5) ![aiogram](https://img.shields.io/badge/aiogram-168AC2?logo=telegram&logoColor=white)
 
@@ -12,7 +12,31 @@ Personalize **Qwen3-4B** with 4-bit QLoRA, local retrieval and blind style compa
 
 ---
 
-The adapter learns **how to write** from past replies. A local search index supplies **what to say** about people and events. The bot can look up new information without another training run.
+I fine-tuned a language model on conversation history and built an evaluation suite to check whether learning a writer’s style changes how well the model follows instructions. I separated style from personal knowledge so the bot can retrieve a new fact without retraining the adapter.
+
+## Model design
+
+| Challenge | My implementation |
+|:---|:---|
+| Limited GPU memory | Loaded Qwen3-4B in NF4 and trained rank-16 adapters on attention and MLP projections with gradient checkpointing. [Training configuration](config.example.yaml) |
+| Conversation leakage | Split by whole sessions in chronological order and tested that no session crosses splits. [Dataset tests](tests/test_data_pipeline.py) |
+| Learning the wrong speaker | Masked the prompt and previous turns so only the final reply contributes to the loss. [Loss masking tests](tests/test_reply_only_collator.py) |
+| Exact names and paraphrases | Combined multilingual E5 embeddings with SQLite BM25 keyword search. [Retrieval implementation](src/personal_ai/retrieval.py) |
+
+## Evaluation
+
+I built [30 automated checks](src/personal_ai/evaluation.py) for each candidate and the base model. Three tasks test delayed recall, corrected information and instruction persistence at seven target distances from **256 to 8,192 tokens**. Four more cases check reasoning and behavior, and five check tools and grounding.
+
+I also designed a blind comparison using up to **25 held-out conversations**. The table shows the criteria for accepting an adapter. Actual scores and private conversations stay local.
+
+| Check | Requirement |
+|:---|:---|
+| Context, reasoning and instructions | Match or beat the base model in each category |
+| Tool use and retrieval grounding | At least 80% in each category |
+| Blind style comparison | Complete every rating and win at least 60% |
+| Training integrity | Complete run, matching dataset hash and verified peak VRAM below 12 GiB |
+
+By default, the bot loads an adapter only after it passes these checks.
 
 ## Example
 
@@ -32,22 +56,9 @@ flowchart LR
 
 [Local search](src/personal_ai/retrieval.py) combines multilingual embeddings with SQLite BM25. This lets a paraphrase match by meaning while an exact name, date or code can still match by keyword.
 
-## Evaluation
-
-Each candidate runs against the base model on the same prompts. The [evaluation code](src/personal_ai/evaluation.py) records why an adapter passed or failed. These are acceptance thresholds for a run.
-
-| Check | Requirement |
-|:---|:---|
-| Context, reasoning and instructions | Match or beat the base model in each category |
-| Tool use and retrieval grounding | At least 80% in each category |
-| Blind style comparison | Complete every rating and win at least 60% |
-| Training integrity | Complete run, matching dataset hash and verified peak VRAM below 12 GiB |
-
-The bot refuses an unaccepted adapter by default. Private exports, human ratings and model checkpoints stay outside the repository.
-
 ## Training
 
-The [dataset builder](src/personal_ai/data.py) splits whole sessions by date. The [training collator](src/personal_ai/training.py) masks the prompt and earlier turns so only the final reply contributes to the loss.
+I used a [memory smoke test](src/personal_ai/training.py) before the full run. Dataset hashes connect each adapter to the [prepared examples](src/personal_ai/data.py) used to train it.
 
 
 <details>
